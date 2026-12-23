@@ -1,6 +1,8 @@
 # CLAUDE.md
 
-Read AGENTS.md first. It is the operating manual for all agentic work on this repo.
+@AGENTS.md
+
+The line above loads `AGENTS.md`, the operating manual for all agentic work on this repo.
 
 ## Claude-specific notes
 
