@@ -22,7 +22,8 @@ The dating of this section is deferred to the tag. The v1 safety closeout (S-04)
 because clap and the rollback engine changed after it. The AR-09 (archive scope defect) fix is
 merged, and the archive steps passed on the merged build on 2026-11-05. AR-10 (a project folder
 with no readable transcript could not be moved) is fixed, and its acceptance run passed. The tag
-now waits on two maintainer steps: the spec sign-off (S-01, the mover CLI spec) and the
+now waits on a repeat of the rollback acceptance steps, because the rollback engine changed again,
+and on two maintainer steps: the spec sign-off (S-01, the mover CLI spec) and the
 fixture-history decision (D10). See `docs/internal/maintainer-todo.md` section 1.
 
 ### Added
@@ -115,6 +116,10 @@ fixture-history decision (D10). See `docs/internal/maintainer-todo.md` section 1
 
 ### Fixed
 
+- **`rollback` no longer deletes messages written after the move.** It restored whole files, so a
+  conversation continued after the move lost its newer messages, with exit 0 and no copy. Runs now
+  record how they left each file, and rollback refuses with exit 2 when one has changed since. A
+  backup without that record still rolls back, and keeps a copy of every file it replaces.
 - **A project folder with no readable transcript now moves with its project.** A folder holding
   only `memory/`, only session folders, or a transcript with no `cwd` used to make `apply` and
   `associate` exit 3 and roll back. The folder now moves when its encoded name matches a path awt

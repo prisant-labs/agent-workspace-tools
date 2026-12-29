@@ -109,6 +109,16 @@ parse, or whose `projects` value is not an object. It refuses to touch it rather
 This usually means Claude Code changed its on-disk format. Do not force the run; report the
 format so an adapter can be updated.
 
+## Rollback refused because files changed since the run (exit 2)
+
+Rollback restores whole files from the backup. If you used Claude Code after the move, that would
+delete the newer messages, so it refuses and changes nothing. `history.jsonl` and `.claude.json`
+are shared by all projects, so work in another project triggers this too.
+
+To go back and keep the newer content, move the project back with
+`awt apply --src <new> --dst <old>`. After `associate` or `repair`, there is no such command. The
+message then names the backup folder, which holds the files as they were before the run.
+
 ## The report artifacts
 
 Every `apply` and `rollback` leaves a machine-readable record, always, even without
@@ -142,4 +152,5 @@ code is still 0: declining to repair is a correct outcome, not an error.
 `apply` takes a full sha256 snapshot of every file it will modify before the first write,
 under `<backup-root>/awt-<run-id>/` (the backup root defaults to the system temp dir; set it
 with `--backup-root`). To undo an apply, run
-`awt rollback --report <backup-root>/awt-<run-id>/manifest.json`.
+`awt rollback --report <backup-root>/awt-<run-id>/manifest.json`. Do this before you use Claude
+Code again, because rollback refuses once the files have changed.

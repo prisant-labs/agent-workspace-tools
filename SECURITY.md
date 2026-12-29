@@ -61,7 +61,8 @@ tree of every workspace package. The migration path makes zero network and zero 
 
 **Backup before write, verify after.** Every write run snapshots the files it will touch with
 sha256 first, verifies its postconditions by re-reading from disk, and auto-rolls-back on
-failure. `rollback` proves byte-identity of every restored file.
+failure. `rollback` proves byte-identity of every restored file. It refuses when a file changed
+since the run, because restoring it would delete what is newer.
 
 **Distribution.** v1.0.0 ships source-first: install by cloning and running
 `cargo install --path crates/awt-cli`. No pre-built binaries are distributed, so there is no

@@ -95,6 +95,9 @@ awt rollback --report "E:\awt-backups\awt-<run-id>\manifest.json"
 revert: it re-hashes each restored file against the snapshot and writes a `rollback-report.json`.
 It exits non-zero (3) if any file did not come back byte-identical.
 
+Undo before you use Claude Code again. Rollback refuses with exit 2 once a file it would restore has
+changed, because restoring it would delete what is newer. The message says how to go back and keep it.
+
 ## 5. Protect transcripts from the 30-day cliff
 
 ```

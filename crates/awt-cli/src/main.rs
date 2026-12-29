@@ -566,7 +566,17 @@ fn run(cli: &Cli, fs: &RealFileSystem, home: &std::path::Path) -> awt_core::erro
             // accept either file; resolve to the manifest before touching anything.
             let manifest_path = awt_core::rollback::resolve_manifest_path(fs, report)?;
             let report = &manifest_path;
-            rollback(report, fs)?;
+            let kept = rollback(report, fs)?;
+            if !kept.is_empty() {
+                // stderr, so that --json output is not disturbed.
+                eprintln!(
+                    "note: this backup does not say how the run left its files, so rollback could \
+                     not tell whether they held anything newer. It kept a copy of the {} file(s) \
+                     it replaced in {}",
+                    kept.len(),
+                    report.with_file_name("before-rollback").display()
+                );
+            }
             let results = verify_rollback(report, fs)?;
             // Load the manifest to get run_id for the report (manifest still present after rollback).
             let run_id = Manifest::load(fs, report)

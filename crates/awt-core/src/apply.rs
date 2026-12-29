@@ -1,4 +1,4 @@
-use crate::backup::snapshot;
+use crate::backup::{record_after, snapshot, Expected};
 use crate::error::{AwtError, Result};
 use crate::fs::FileSystem;
 use crate::model::{Applied, Change};
@@ -14,7 +14,8 @@ pub struct ApplyOpts {
 }
 
 pub fn apply(plan: &Plan, fs: &dyn FileSystem, backup_root: &Path, run_id: &str) -> Result<Report> {
-    let _m = snapshot(plan, fs, backup_root, run_id)?;
+    let manifest = snapshot(plan, fs, backup_root, run_id)?;
+    let mut expected_state = Expected::new(&manifest);
     // Re-check after the snapshot and before the first change. A destination that appeared since
     // `plan` is not ours, so failing at its rename would leave rollback unable to tell that
     // folder from one this run put there. Refusing here means there is nothing to undo.
@@ -105,6 +106,7 @@ pub fn apply(plan: &Plan, fs: &dyn FileSystem, backup_root: &Path, run_id: &str)
                     )));
                 }
                 fs.write(path, out.as_bytes())?;
+                expected_state.rewrote(path, &bytes, out.as_bytes());
                 applied.push(Applied {
                     change: format!("rewrite {}", path.display()),
                     counts: n,
@@ -133,7 +135,9 @@ pub fn apply(plan: &Plan, fs: &dyn FileSystem, backup_root: &Path, run_id: &str)
                         path.display()
                     )));
                 }
-                fs.write(path, text.replace(from.as_str(), to.as_str()).as_bytes())?;
+                let out = text.replace(from.as_str(), to.as_str());
+                fs.write(path, out.as_bytes())?;
+                expected_state.rewrote(path, &bytes, out.as_bytes());
                 applied.push(Applied {
                     change: format!("json {}", path.display()),
                     counts: n,
@@ -163,6 +167,9 @@ pub fn apply(plan: &Plan, fs: &dyn FileSystem, backup_root: &Path, run_id: &str)
             });
         }
     }
+    // 4. Record how this run left each file, so that rollback can tell its work from newer content.
+    let backup_dir = backup_root.join(format!("awt-{run_id}"));
+    record_after(fs, &backup_dir, manifest, &expected_state)?;
     Ok(Report {
         run_id: run_id.to_string(),
         applied,
@@ -172,14 +179,26 @@ pub fn apply(plan: &Plan, fs: &dyn FileSystem, backup_root: &Path, run_id: &str)
     })
 }
 
+/// Where to find what an automatic rollback replaced, if it replaced anything it did not know.
+fn copies_note(manifest: &Path, kept: &[std::path::PathBuf]) -> String {
+    if kept.is_empty() {
+        return String::new();
+    }
+    let dir = manifest.with_file_name("before-rollback");
+    format!("; the files it replaced are kept in {}", dir.display())
+}
+
 /// Roll back after a failed verification, and say what actually happened. The move did complete
 /// here, so a refused rollback leaves it in place, whatever the refusal's own message says.
 fn undo_after_failed_verify(manifest: &Path, fs: &dyn FileSystem, opts: &ApplyOpts) -> String {
     if !opts.auto_rollback {
         return "; automatic rollback is off, so the move is still in place".to_string();
     }
-    match crate::rollback::rollback(manifest, fs) {
-        Ok(_) => "; the apply was rolled back".to_string(),
+    match crate::rollback::undo_own_run(manifest, fs) {
+        Ok(kept) => format!(
+            "; the apply was rolled back{}",
+            copies_note(manifest, &kept)
+        ),
         Err(refused) => format!(
             "; automatic rollback did not complete ({refused}), so the move is still in place: \
              resolve that, then run awt rollback on this backup"
@@ -206,12 +225,13 @@ pub fn apply_verified(
             // manifest means the snapshot itself failed, and nothing has changed.
             let mut rollback_outcome = String::new();
             if opts.auto_rollback && fs.exists(&manifest_path) {
-                if let Err(refused) = crate::rollback::rollback(&manifest_path, fs) {
-                    rollback_outcome = format!(
+                rollback_outcome = match crate::rollback::undo_own_run(&manifest_path, fs) {
+                    Ok(kept) => copies_note(&manifest_path, &kept),
+                    Err(refused) => format!(
                         "; automatic rollback did not complete ({refused}), so the move may be \
                          half-applied: resolve that, then run awt rollback on this backup"
-                    );
-                }
+                    ),
+                };
             }
             return Err(AwtError::VerifyFailed(format!(
                 "apply failed ({e:?}){rollback_outcome}; backup at {}",
