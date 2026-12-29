@@ -60,6 +60,9 @@ pre-migration bytes, moves the folder back, and proves the revert by re-hashing 
 file against the snapshot. Exit 3 means at least one file did not come back byte-identical;
 capture the `rollback-report.json` and stop.
 
+Undo before you use Claude Code again. Rollback refuses with exit 2 once a file it would restore has
+changed, because restoring it would delete what is newer. The message says how to go back and keep it.
+
 To confirm the undo took, re-run `verify` for the same src/dst. It should now **fail** - that
 failure is the confirmation.
 

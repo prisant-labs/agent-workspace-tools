@@ -26,8 +26,9 @@ No LLM, no network, backup-before-write, verify-after, single-command rollback.
 > argument parser and the rollback engine changed. The repeat found that `awt archive`
 > copied less than it promised (AR-09, the archive scope defect). The fix is merged, and an archive
 > rerun on the merged build passed on 2026-11-05. AR-10 (a project folder with no readable transcript
-> could not be moved) is fixed too, and its acceptance run passed. The tag now waits on the
-> maintainer's spec sign-off and a fixture-history decision.
+> could not be moved) is fixed too, and its acceptance run passed. The tag now waits on a
+> repeat of the rollback acceptance steps, the maintainer's spec sign-off and a fixture-history
+> decision.
 >
 > Because `awt` edits Claude Code state under `~/.claude`, read the
 > [quickstart](docs/quickstart.md) and the [FAQ](docs/faq.md), and **always run it against a copy
@@ -117,7 +118,8 @@ Every `apply` and `rollback` also writes an always-on machine-readable record (`
 - **Verify after write.** An independent pass re-reads the result from disk; any failed
   postcondition triggers automatic rollback from the snapshot.
 - **Verifiable revert.** `rollback` re-hashes every restored file against the snapshot and proves
-  byte-identity (exit 3 on any mismatch).
+  byte-identity (exit 3 on any mismatch). It refuses (exit 2) when a file changed since the run,
+  because restoring it would delete what is newer.
 - **Fail closed.** Destination exists, git-worktree source, cross-volume move, an IDE lock file,
   or an ambiguous history each stop the run with a plain-language message and a documented exit
   code - never a silent surprise.

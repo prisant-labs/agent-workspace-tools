@@ -1,7 +1,7 @@
 ---
 title: "Maintainer to-do - the single human checklist"
 type: checklist
-updated: 2026-11-05
+updated: 2026-12-29
 ---
 
 # Maintainer to-do
@@ -128,7 +128,8 @@ and 1.8 (F-1 and F-2 engine fixes) also blocked the tag, and all three are done.
 raised 1.9 (AR-09, `archive` copies less than it promises). You chose to fix it before the tag
 (2026-11-04). PR #36 merged the fix, and the archive rerun on the merged build passed on 2026-11-05
 (1.9). You also chose to fix AR-10, a project folder with no readable transcript (1.10), and that is
-done. No agent step remains. Two maintainer steps remain: 1.2 (D10 read) and 1.5 (S-01 sign-off).
+done. Two maintainer steps remain: 1.2 (D10 read) and 1.5 (S-01 sign-off). One agent step was added
+on 2026-12-29: 1.11 (repeat the rollback acceptance steps).
 
 ### 1.5 Sign off S-01 **[HUMAN - nobody else can do this]**
 
@@ -225,6 +226,12 @@ Also decided 2026-11-05: a failed export in `associate --export` stays exit 1.
 
 - **Option A, fix it before the tag (recommended).** These projects cannot be moved at all today, and they are common, so the mover's main promise has a real gap. The fix changes how the mover's plan finds a project folder, so it needs its own review.
 - **Option B, ship with the known limit.** The failure is safe, because the rollback restores everything. The limit is documented in `docs/reference/commands.md` and `docs/faq.md`. Fix it in a later release.
+
+### 1.11 Repeat the rollback acceptance steps **[DELEGABLE]**
+
+`rollback` deleted messages written after the move. The fix changes what `apply` records and when
+`rollback` refuses, so the earlier acceptance runs no longer describe the tag binary. Repeat the
+`apply` and `rollback` steps, and add one with a message written between them.
 
 ---
 

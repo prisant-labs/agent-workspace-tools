@@ -218,7 +218,7 @@ fix, and the archive steps passed on the merged build on 2026-11-05
 to fix AR-10 (a project folder with no readable transcript could not be moved) before the tag, and
 its acceptance run passed (`docs/internal/release-plans/plan_v1.0.0/acceptance-run-2026-11-05-ar10.md`).
 
-**Remaining before the v1.0 tag:** two maintainer steps. The maintainer does (1) the S-01 (mover CLI spec) sign-off, made
+**Remaining before the v1.0 tag:** a repeat of the rollback acceptance steps (maintainer to-do 1.11), and two maintainer steps. The maintainer does (1) the S-01 (mover CLI spec) sign-off, made
 against the closed state, and (2) the D10 (history-rewrite read) exposure read (emails and URLs in the
 formerly published transcripts; rotate anything sensitive). The history rewrite half of D10
 was executed 2026-07-31: `git filter-repo` removed the real transcripts and the

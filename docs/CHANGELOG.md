@@ -3,6 +3,16 @@
 How the planning documents have changed, and how each change affects the others.
 Newest first. This is a doc-impact log, not a code changelog.
 
+## 2026-12-29 - Rollback refuses to delete newer content
+
+Code changed in this entry. `rollback` deleted messages that were written after the move. It now refuses with exit 2 when a file changed since the run.
+
+**Human layer.** `docs/reference/commands.md`, `docs/troubleshooting.md`, `docs/recipes.md`, `docs/quickstart.md`, `docs/faq.md`, `README.md`, `SECURITY.md` and the root `CHANGELOG.md` describe the refusal and the way back.
+
+**Technical layer.** `docs/internal/maintainer-todo.md` and `docs/ROADMAP.md` now list the repeat of the rollback acceptance steps before the tag.
+
+**Unchanged on purpose.** The S-01 (mover CLI spec) file awaits the maintainer's sign-off, so no agent edited it. The acceptance records stay as they are.
+
 ## 2026-11-18 - S-05 desktop app store proposed
 
 No code changed in this entry. A folder rename left Claude desktop app records pointing at the old path after `~/.claude` had been repointed, because `awt` does not read the desktop app's state under `%APPDATA%\Claude\`. The new spec `docs/internal/release-plans/_unassigned/S-05_desktop-app-store/spec.md` proposes a read-only adapter first, an honesty checkpoint, and then gated writes that refuse while the app runs. It is parked as a v1.x candidate and does not touch the v1.0.0 plan.

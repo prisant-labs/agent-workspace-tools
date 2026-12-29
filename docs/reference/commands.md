@@ -24,7 +24,7 @@ These flags are accepted by every subcommand.
 |---|---|
 | 0 | Success |
 | 1 | I/O error (catch-all for file-system failures), including a failed write into the archive folder on a full `awt archive` sweep or a `--session` run |
-| 2 | Guard tripped - nothing was written. Conditions that produce exit 2: destination path already exists, both project folders of a merge hold the same file, the destination's project folder belongs to a look-alike path, a plugin-state folder already occupies its rename destination, the `list --html` target already exists, the source folder is missing, nested projects live under the source, source is a worktree, an IDE lock file exists under `~/.claude/ide/`, an ambiguous reference was found, an archive folder contains the Claude data, an export-only `associate` has no readable transcript that resolves the project, or a flag combination leaves nothing to do |
+| 2 | Guard tripped - nothing was written. Conditions that produce exit 2: destination path already exists, both project folders of a merge hold the same file, the destination's project folder belongs to a look-alike path, a plugin-state folder already occupies its rename destination, the `list --html` target already exists, the source folder is missing, nested projects live under the source, source is a worktree, an IDE lock file exists under `~/.claude/ide/`, an ambiguous reference was found, an archive folder contains the Claude data, an export-only `associate` has no readable transcript that resolves the project, a file that `rollback` would restore changed since the run, or a flag combination leaves nothing to do |
 | 3 | Verify failed - apply ran but at least one postcondition check failed; auto-rollback was attempted |
 | 4 | Unrecognized format - a store contained a shape the tool does not know how to rewrite; no writes were made |
 
@@ -144,7 +144,15 @@ Restore pre-move state from a backup manifest written by a previous `apply` run.
 |---|---|---|
 | `--report <PATH>` | yes | Path to the backup manifest file written by `apply` |
 
-**Exit codes used:** 0, 1 (I/O error reading or restoring files), 3 (a backup failed its hash, a folder exists at both its old and new name, or a post-rollback check failed), 4 (the file is not a manifest or a report). A backup failure or a folder at both names refuses before anything changes.
+**Newer content is never deleted silently.** `apply`, `associate` and `repair --apply` record how they left each file. `rollback` refuses with exit 2, and changes nothing, when a file it would restore has changed since the run. The message names the files.
+
+- `history.jsonl` and `.claude.json` belong to all projects, so using Claude Code anywhere usually changes them. Expect the refusal unless you undo soon after the run.
+- To go back and keep the newer content, move the project back: `awt apply --src <new> --dst <old>`. The message shows this command after a folder move.
+- A backup from an older build has no such record. Rollback then goes ahead, and first copies each file it replaces into `before-rollback/` beside the manifest.
+- The automatic rollback of a failed run does not refuse, because a move that is half done or unproven must not stay. It keeps copies in the same way, and the error message names their folder.
+- New conversations and new project files do not block a rollback, and they survive it.
+
+**Exit codes used:** 0, 1 (I/O error reading or restoring files), 2 (a file changed since the run), 3 (a backup failed its hash, a folder exists at both its old and new name, or a post-rollback check failed), 4 (the file is not a manifest or a report). A backup failure or a folder at both names refuses before anything changes.
 
 ---
 

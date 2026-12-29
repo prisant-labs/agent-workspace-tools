@@ -158,6 +158,10 @@ awt rollback --report <backup-root>\awt-<run-id>\manifest.json
 The manifest path is printed by `apply`. Note `--report` is a named flag, not a positional
 argument.
 
+Do this before you use Claude Code again. Rollback refuses once a file it would restore has changed,
+because restoring it would delete what is newer. You can then move the project back with
+`awt apply --src <new> --dst <old>`, which keeps the newer messages.
+
 ### I already moved the folder by hand. Can awt still fix it?
 
 Yes, that is what `awt associate --from <old> --to <new>` is for, and it works even when the old

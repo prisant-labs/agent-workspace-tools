@@ -1,3 +1,4 @@
+use crate::backup::{hexd, Manifest};
 use crate::error::{AwtError, Result};
 use crate::fs::FileSystem;
 use crate::model::VerifyResult;
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// recovery path for moves already made, so they must keep working. The rule is chosen by where
 /// the folder lives, not by searching its name for `encode(src)`: a plugin-state folder is named
 /// by a hash, and a transcript folder's stored spelling need not equal `encode(src)`.
-fn rename_destination(original: &str, recorded: Option<&str>, dst_abs: &str) -> PathBuf {
+pub(crate) fn rename_destination(original: &str, recorded: Option<&str>, dst_abs: &str) -> PathBuf {
     if let Some(to) = recorded {
         return PathBuf::from(to);
     }
@@ -23,6 +24,115 @@ fn rename_destination(original: &str, recorded: Option<&str>, dst_abs: &str) -> 
         crate::stores::plugin_state::state_dir_name(dst_abs)
     };
     parent.join(name)
+}
+
+/// The folder that a `<merge-dir>` entry's files went into: the sibling of the old folder that is
+/// named for the destination.
+pub(crate) fn merge_destination(original: &str, dst_abs: &str) -> PathBuf {
+    let from = original.replace('\\', "/");
+    let name = crate::paths::encode_project_dir(dst_abs);
+    match Path::new(&from).parent() {
+        Some(parent) => parent.join(name),
+        None => PathBuf::from(name),
+    }
+}
+
+/// What a rollback does with a file that is known to be newer than the run.
+#[derive(Clone, Copy, PartialEq)]
+enum Newer {
+    /// A person asked for the undo and can choose another way back.
+    Refuse,
+    /// The run is undoing itself. A half-applied or unproven move must not stay (AC-59), so go
+    /// ahead and keep a copy.
+    KeepCopy,
+}
+
+/// Protect content that is newer than the run, before the first change of a rollback.
+///
+/// A file that is neither as the run found it nor as the run left it holds something the backup
+/// does not have, and restoring over it would lose that. A manifest with no record of how the run
+/// left its files gives no way to tell. That covers manifests of older builds and an apply that
+/// failed midway, and both must still roll back. So every file that is about to be replaced is
+/// copied into the backup folder first. Returns those copies.
+fn protect_newer_content(
+    m: &Manifest,
+    manifest_path: &Path,
+    fs: &dyn FileSystem,
+    on_newer: Newer,
+) -> Result<Vec<PathBuf>> {
+    let mut newer: Vec<String> = Vec::new();
+    let mut to_copy: Vec<PathBuf> = Vec::new();
+    for e in m.entries.iter().filter(|e| !e.sha256.is_empty()) {
+        // After an earlier rollback the file is back at its original path, so look there too.
+        let original = PathBuf::from(&e.original);
+        let applied = m.applied_path(&e.original);
+        let mut places = vec![applied];
+        if places[0] != original {
+            places.push(original);
+        }
+        for place in places {
+            if !fs.is_file(&place) {
+                continue;
+            }
+            let hash = hexd(&fs.read(&place)?);
+            if hash == e.sha256 || e.after.as_ref() == Some(&hash) {
+                continue;
+            }
+            // One file can have several entries, one for each kind of edit.
+            if e.after.is_none() || on_newer == Newer::KeepCopy {
+                if !to_copy.contains(&place) {
+                    to_copy.push(place);
+                }
+            } else if !newer.contains(&place.display().to_string()) {
+                newer.push(place.display().to_string());
+            }
+        }
+    }
+    if !newer.is_empty() {
+        let shown = newer.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        let more = match newer.len().saturating_sub(5) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        let moved_folder = m.entries.iter().any(|e| e.backup.starts_with("<move-tree"));
+        // After an earlier rollback the project is back already.
+        let still_moved = moved_folder
+            && fs.exists(Path::new(&m.mv.dst_abs))
+            && !fs.exists(Path::new(&m.mv.src_abs));
+        let next = if still_moved {
+            format!(
+                "To go back and keep the newer content, move the project back instead: awt apply \
+                 --src \"{}\" --dst \"{}\"",
+                m.mv.dst_abs, m.mv.src_abs
+            )
+        } else {
+            format!(
+                "The files as they were before the run are in {}",
+                manifest_path.parent().unwrap_or(manifest_path).display()
+            )
+        };
+        return Err(AwtError::Locked(format!(
+            "rollback refused: {} file(s) changed since the run, and restoring them would delete \
+             what is newer: {shown}{more}. Nothing was changed. {next}",
+            newer.len()
+        )));
+    }
+    let dir = manifest_path.with_file_name("before-rollback");
+    let mut kept = Vec::new();
+    let mut n = 0;
+    for place in to_copy {
+        let name = place.file_name().unwrap_or_default().to_string_lossy();
+        let mut copy = dir.join(format!("{n}-{name}"));
+        // Never overwrite a copy that an earlier rollback of this run kept.
+        while fs.exists(&copy) {
+            n += 1;
+            copy = dir.join(format!("{n}-{name}"));
+        }
+        fs.copy(&place, &copy)?;
+        kept.push(copy);
+        n += 1;
+    }
+    Ok(kept)
 }
 
 /// Re-read every file named in a manifest's content entries and confirm that each is
@@ -160,7 +270,22 @@ pub fn resolve_manifest_path(fs: &dyn FileSystem, given: &Path) -> Result<PathBu
     )))
 }
 
-pub fn rollback(manifest_path: &Path, fs: &dyn FileSystem) -> Result<()> {
+/// Undo a run from its backup manifest. Refuses, before any change, when that would delete content
+/// that is newer than the run.
+///
+/// Returns the copies it made of files it replaced. There are some only when the manifest does not
+/// say how the run left its files, so that rollback could not tell whether they held anything newer.
+pub fn rollback(manifest_path: &Path, fs: &dyn FileSystem) -> Result<Vec<PathBuf>> {
+    restore(manifest_path, fs, Newer::Refuse)
+}
+
+/// The undo that a failed run does by itself. It does not refuse because of newer content, and
+/// returns the copies it made of it.
+pub(crate) fn undo_own_run(manifest_path: &Path, fs: &dyn FileSystem) -> Result<Vec<PathBuf>> {
+    restore(manifest_path, fs, Newer::KeepCopy)
+}
+
+fn restore(manifest_path: &Path, fs: &dyn FileSystem, on_newer: Newer) -> Result<Vec<PathBuf>> {
     let v: serde_json::Value = serde_json::from_slice(&fs.read(manifest_path)?)
         .map_err(|e| AwtError::UnrecognizedFormat(e.to_string()))?;
     // Missing keys refuse instead of panicking: a direct core caller may skip the CLI's
@@ -243,6 +368,9 @@ pub fn rollback(manifest_path: &Path, fs: &dyn FileSystem) -> Result<()> {
             )));
         }
     }
+    // The last check, because it may write copies: everything above must already hold.
+    let manifest = Manifest::load(fs, manifest_path)?;
+    let kept = protect_newer_content(&manifest, manifest_path, fs, on_newer)?;
     // 1. Move the real project FOLDER back, but ONLY if this run actually moved it. A folder
     //    move is recorded as a <move-tree> marker; an `associate` (which re-homes HISTORY via
     //    a merge or a rename but never moves the folder) records none. Without this gate, an
@@ -346,12 +474,7 @@ pub fn rollback(manifest_path: &Path, fs: &dyn FileSystem) -> Result<()> {
             .as_str()
             .ok_or_else(bad_shape)?
             .replace('\\', "/");
-        // B's projects dir is A's sibling, named for the destination encoding.
-        let new_enc = crate::paths::encode_project_dir(&dst_abs_raw);
-        let to = match Path::new(&from).parent() {
-            Some(parent) => parent.join(&new_enc),
-            None => PathBuf::from(&new_enc),
-        };
+        let to = merge_destination(&from, &dst_abs_raw);
         let prefix = format!("{from}/");
         for e2 in entries {
             // Only real content entries (nonempty sha256) name files that came from A; markers
@@ -371,7 +494,7 @@ pub fn rollback(manifest_path: &Path, fs: &dyn FileSystem) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]

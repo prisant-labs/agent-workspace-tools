@@ -3,7 +3,8 @@ use crate::fs::FileSystem;
 use crate::model::{Change, Move};
 use crate::plan::Plan;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 pub struct ManifestEntry {
     pub original: String,
@@ -12,6 +13,10 @@ pub struct ManifestEntry {
     /// Where a `<dir-rename>` marker's directory went. None on every other entry, and on
     /// markers in manifests written before this field existed.
     pub rename_to: Option<String>,
+    /// The hash of this file as the run left it. Rollback needs it to tell the run's own rewrite
+    /// from content that is newer. None on markers, in manifests written before this field
+    /// existed, and after an apply that did not finish.
+    pub after: Option<String>,
 }
 pub struct Manifest {
     pub run_id: String,
@@ -19,7 +24,7 @@ pub struct Manifest {
     pub entries: Vec<ManifestEntry>,
 }
 
-fn hexd(b: &[u8]) -> String {
+pub(crate) fn hexd(b: &[u8]) -> String {
     let d = Sha256::digest(b);
     d.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -58,6 +63,7 @@ pub fn snapshot(
                     // a transcript folder's stored spelling need not equal encode(src), so
                     // rollback cannot work this out from the old path (F-1).
                     rename_to: Some(to.to_string_lossy().into_owned()),
+                    after: None,
                 });
             }
             Change::MergeDir { from, .. } => {
@@ -78,6 +84,7 @@ pub fn snapshot(
                     backup: format!("<merge-dir {i}>"),
                     sha256: String::new(),
                     rename_to: None,
+                    after: None,
                 });
             }
             Change::RewriteFile { path, .. } => {
@@ -92,6 +99,7 @@ pub fn snapshot(
                     backup: format!("<move-tree {i}>"),
                     sha256: String::new(),
                     rename_to: None,
+                    after: None,
                 });
             }
         }
@@ -126,6 +134,7 @@ fn backup_one(
             backup: bpath.to_string_lossy().into_owned(),
             sha256: hexd(&bytes),
             rename_to: None,
+            after: None,
         });
     }
     Ok(())
@@ -142,17 +151,96 @@ fn write_manifest(fs: &dyn FileSystem, dir: &Path, m: &Manifest) -> Result<()> {
             if let Some(to) = &e.rename_to {
                 entry["to"] = serde_json::json!(to);
             }
+            if let Some(after) = &e.after {
+                entry["after"] = serde_json::json!(after);
+            }
             entry
         }).collect::<Vec<_>>(),
     });
+    // Written beside and renamed over, because the manifest is written a second time once the run
+    // is done. A write that stops halfway must not cost the only way to undo that run.
+    let partial = dir.join("manifest.json.partial");
     fs.write(
-        &dir.join("manifest.json"),
+        &partial,
         serde_json::to_vec_pretty(&json).unwrap().as_slice(),
     )?;
+    fs.rename(&partial, &dir.join("manifest.json"))?;
     Ok(())
 }
 
+/// Path spelling for comparing two paths of one manifest: separators and case do not count.
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/").to_lowercase()
+}
+
+/// How a run leaves each backed-up file, carried forward from the snapshot through the run's own
+/// edits. Reading the files again at the end would be simpler and wrong: a message that a session
+/// added during the run would then count as the run's own work.
+pub(crate) struct Expected(HashMap<String, String>);
+
+impl Expected {
+    pub(crate) fn new(m: &Manifest) -> Expected {
+        let content = m.entries.iter().filter(|e| !e.sha256.is_empty());
+        Expected(
+            content
+                .map(|e| (path_key(&m.applied_path(&e.original)), e.sha256.clone()))
+                .collect(),
+        )
+    }
+
+    /// The run read `before` at `path` and wrote `after`. When `before` is not what the snapshot
+    /// leads to, the old hash stays, so rollback will see a file that it does not know.
+    pub(crate) fn rewrote(&mut self, path: &Path, before: &[u8], after: &[u8]) {
+        if let Some(hash) = self.0.get_mut(&path_key(path)) {
+            if *hash == hexd(before) {
+                *hash = hexd(after);
+            }
+        }
+    }
+}
+
+/// Add to the manifest how the finished run left each file.
+pub(crate) fn record_after(
+    fs: &dyn FileSystem,
+    backup_dir: &Path,
+    mut m: Manifest,
+    expected: &Expected,
+) -> Result<()> {
+    for i in 0..m.entries.len() {
+        if m.entries[i].sha256.is_empty() {
+            continue;
+        }
+        let path = m.applied_path(&m.entries[i].original);
+        m.entries[i].after = expected.0.get(&path_key(&path)).cloned();
+    }
+    write_manifest(fs, backup_dir, &m)
+}
+
 impl Manifest {
+    /// Where the run put a file that it found at `original`: under the new name of a renamed
+    /// folder, in the folder it was merged into, or still in its place.
+    pub(crate) fn applied_path(&self, original: &str) -> PathBuf {
+        let original_norm = original.replace('\\', "/");
+        for e in &self.entries {
+            let to = if e.backup.starts_with("<dir-rename") {
+                crate::rollback::rename_destination(
+                    &e.original,
+                    e.rename_to.as_deref(),
+                    &self.mv.dst_abs,
+                )
+            } else if e.backup.starts_with("<merge-dir") {
+                crate::rollback::merge_destination(&e.original, &self.mv.dst_abs)
+            } else {
+                continue;
+            };
+            let prefix = format!("{}/", e.original.replace('\\', "/"));
+            if let Some(rel) = original_norm.strip_prefix(&prefix) {
+                return to.join(rel);
+            }
+        }
+        PathBuf::from(original)
+    }
+
     /// Reconstruct a Manifest from a written manifest.json (used by rollback / verify later).
     pub fn load(fs: &dyn FileSystem, path: &Path) -> Result<Manifest> {
         let v: serde_json::Value = serde_json::from_slice(&fs.read(path)?)
@@ -167,6 +255,7 @@ impl Manifest {
                 backup: e["backup"].as_str().unwrap_or_default().to_string(),
                 sha256: e["sha256"].as_str().unwrap_or_default().to_string(),
                 rename_to: e["to"].as_str().map(str::to_string),
+                after: e["after"].as_str().map(str::to_string),
             })
             .collect();
         Ok(Manifest {
